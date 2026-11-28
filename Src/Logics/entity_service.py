@@ -5,8 +5,11 @@ from Src.Core.Exceptions import (
     validation_error,
 )
 from Src.Core.Validator import validator
+from Src.Core.event_type import event_type
+from Src.Dtos.log_event_dto import log_event_dto
 from Src.Logics.convert_factory import convert_factory
 from Src.Logics.deserialize_factory import deserialize_factory
+from Src.Logics.observer import log_events
 from Src.Logics.storage_manager import storage_manager
 from Src.Models.recipe_model import recipe_model
 
@@ -20,13 +23,16 @@ class entity_service:
 
     def list_entities(self, model: type[base_entity]) -> tuple[base_entity, ...]:
         """Возвращает все записи выбранной модели."""
-        return self.__storage.entities(model)
+        entities = self.__storage.entities(model)
+        log_events.create(
+            event_type.CRUD, log_event_dto(f"Получен список {model.__name__}: {len(entities)}"),
+        )
+        return entities
 
     def get(self, model: type[base_entity], code: str) -> base_entity:
         """Возвращает запись или сообщает об её отсутствии."""
-        entity = self.__storage.find(model, code)
-        if entity is None:
-            raise entity_not_found_error(f"Сущность с кодом «{code}» не найдена")
+        entity = self.__find(model, code)
+        self.__log_entity("Получена запись", entity)
         return entity
 
     def create(self, model: type[base_entity], data: dict) -> base_entity:
@@ -34,13 +40,14 @@ class entity_service:
         entity = self.__build_entity(model, data)
         self.__validate_name(self.__storage.entities(model), entity)
         self.__storage.add(model, entity)
+        self.__log_entity("Создана запись", entity)
         return entity
 
     def update(
         self, model: type[base_entity], code: str, data: dict,
     ) -> base_entity:
         """Проверяет изменения и применяет их к существующей записи."""
-        current = self.get(model, code)
+        current = self.__find(model, code)
         fields = {**convert_factory().convert(current), **data}
         if fields["id"] != current.id:
             self.__ensure_unreferenced(current)
@@ -49,13 +56,28 @@ class entity_service:
         self.__validate_name(self.__storage.entities(model), replacement, current)
         self.__validate_references_after_update(current, replacement)
         self.__storage.apply_update(current, replacement)
+        self.__log_entity("Изменена запись", current)
         return current
 
     def delete(self, model: type[base_entity], code: str) -> None:
         """Удаляет запись, когда на неё нет входящих ссылок."""
-        entity = self.get(model, code)
+        entity = self.__find(model, code)
         self.__ensure_unreferenced(entity)
         self.__storage.remove(model, entity)
+        self.__log_entity("Удалена запись", entity)
+
+    def __find(self, model: type[base_entity], code: str) -> base_entity:
+        """Находит запись по коду"""
+        entity = self.__storage.find(model, code)
+        if entity is None:
+            raise entity_not_found_error(f"Сущность с кодом «{code}» не найдена")
+        return entity
+
+    @staticmethod
+    def __log_entity(action: str, entity: base_entity) -> None:
+        """Сообщает об операции с записью"""
+        message = f'{action} {type(entity).__name__} "{entity.name}" ({entity.id})'
+        log_events.create(event_type.CRUD, log_event_dto(message))
 
     def __ensure_unreferenced(self, target: base_entity) -> None:
         """Запрещает удаление или смену кода при наличии входящих ссылок."""
