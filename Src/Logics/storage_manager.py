@@ -6,6 +6,9 @@ from Src.Core.Abstract import base_entity
 from Src.Core.Exceptions import operation_error, validation_error
 from Src.Core.Validator import validator
 from Src.Core.abstract_manager import abstract_manager
+from Src.Core.event_type import event_type
+from Src.Dtos.log_event_dto import log_event_dto
+from Src.Logics.observer import log_events
 from Src.Logics.settings_manager import settings_manager
 from Src.Models.nomenclature_group_model import nomenclature_group_model
 from Src.Models.nomenclature_model import nomenclature_model
@@ -134,6 +137,13 @@ class storage_manager(abstract_manager):
         references = value.references()
         self.__collections.setdefault(model, []).append(value)
         self.__update_references(value, (), references)
+        if isinstance(value, transaction_model):
+            direction = "Приход" if value.quantity > 0 else "Расход"
+            message = (
+                f"{direction}: {value.name}, {abs(value.quantity)} ({value.range.name}), "
+                f'склад "{value.warehouse.name}"'
+            )
+            log_events.create(event_type.STORAGE, log_event_dto(message))
 
     def apply_update(self, current: base_entity, replacement: base_entity) -> None:
         """Применяет проверенное обновление сохранённой записи и её связей."""

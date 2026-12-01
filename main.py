@@ -1,9 +1,10 @@
 from contextlib import asynccontextmanager
 from math import isfinite
+from pathlib import Path
 from urllib.parse import quote
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -21,18 +22,25 @@ from Src.Core.Exceptions import (
     entity_conflict_error,
     entity_not_found_error,
 )
+from Src.Core.event_type import event_type
 from Src.Dtos.filter_dto import filter_dto
+from Src.Dtos.log_event_dto import log_event_dto
 from Src.Dtos.report_result_dto import report_result_dto
 from Src.Dtos.turnover_filter_dto import turnover_filter_dto
 from Src.Logics.convert_factory import convert_factory
 from Src.Logics.entity_service import entity_service
+from Src.Logics.file_log_observer import file_log_observer
 from Src.Logics.filter_service import filter_service
+from Src.Logics.observer import log_events
 from Src.Logics.report_factory import report_factory
 from Src.Logics.settings_manager import settings_manager
 from Src.Logics.storage_manager import storage_manager
 from Src.Logics.turnover_service import turnover_service
 from Src.Models.entity_type import entity_type
 from Src.Models.report_format import report_format
+
+
+LOG_FILE = Path(__file__).with_name("logs.txt")
 
 
 @asynccontextmanager
@@ -48,7 +56,12 @@ async def lifespan(_: FastAPI):
     if not storage.is_loaded:
         storage.load()
 
-    yield
+    subscriber = file_log_observer(LOG_FILE)
+    log_events.add(subscriber)
+    try:
+        yield
+    finally:
+        log_events.delete(subscriber)
 
 
 app = FastAPI(
@@ -56,6 +69,20 @@ app = FastAPI(
     description="Отчёты и управление доменными сущностями",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def log_web_request(request: Request, call_next):
+    """Записывает метод, путь и статус запроса"""
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        message = f"{request.method} {request.scope['path']} {status}"
+        message_type = "ERROR" if status >= 400 else "INFO"
+        log_events.create(event_type.WEB, log_event_dto(message, message_type))
 
 
 @app.exception_handler(RequestValidationError)

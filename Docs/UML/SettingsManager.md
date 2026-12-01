@@ -43,6 +43,7 @@ classDiagram
         -bool __is_first_start
         -report_format __response_format
         +from_dict(data: dict) settings_model
+        +set_change_handler(handler) None
         +organization organization_model
         +boss_name str
         +accountant_name str
