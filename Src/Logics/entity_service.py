@@ -1,3 +1,5 @@
+from typing import NoReturn
+
 from Src.Core.Abstract import base_entity
 from Src.Core.Exceptions import (
     entity_conflict_error,
@@ -7,10 +9,13 @@ from Src.Core.Exceptions import (
 from Src.Core.Validator import validator
 from Src.Core.event_type import event_type
 from Src.Dtos.log_event_dto import log_event_dto
+from Src.Dtos.recipe_cleanup_dto import recipe_cleanup_dto
 from Src.Logics.convert_factory import convert_factory
 from Src.Logics.deserialize_factory import deserialize_factory
-from Src.Logics.observer import log_events
+from Src.Logics.observer import log_events, observer
+from Src.Logics.recipe_cleanup_observer import recipe_cleanup_observer
 from Src.Logics.storage_manager import storage_manager
+from Src.Models.nomenclature_model import nomenclature_model
 from Src.Models.recipe_model import recipe_model
 
 
@@ -20,6 +25,8 @@ class entity_service:
     def __init__(self, storage: storage_manager):
         """Принимает хранилище доменных сущностей."""
         self.__storage = storage
+        self.__deletion_events = observer()
+        self.__deletion_events.add(recipe_cleanup_observer(storage))
 
     def list_entities(self, model: type[base_entity]) -> tuple[base_entity, ...]:
         """Возвращает все записи выбранной модели."""
@@ -60,11 +67,36 @@ class entity_service:
         return current
 
     def delete(self, model: type[base_entity], code: str) -> None:
-        """Удаляет запись, когда на неё нет входящих ссылок."""
+        """Удаляет запись. Убирает номенклатуру из рецептов."""
         entity = self.__find(model, code)
-        self.__ensure_unreferenced(entity)
+        if isinstance(entity, nomenclature_model):
+            self.__clean_recipes_before_delete(entity)
+        else:
+            self.__ensure_unreferenced(entity)
         self.__storage.remove(model, entity)
         self.__log_entity("Удалена запись", entity)
+
+    def __clean_recipes_before_delete(self, target: nomenclature_model) -> None:
+        """Находит ингредиенты и запускает очистку рецептов"""
+        ingredients = []
+        for referrer in self.__storage.iter_referrers(target):
+            if not isinstance(referrer, recipe_model) or referrer.result is target:
+                self.__raise_reference_conflict(target, referrer)
+
+            ingredient = None
+            for item in referrer.ingredients:
+                if item.nomenclature is target:
+                    ingredient = item
+                    break
+
+            if ingredient is None:
+                self.__raise_reference_conflict(target, referrer)
+            ingredients.append((referrer, ingredient))
+
+        if ingredients:
+            self.__deletion_events.create(
+                event_type.NOMENCLATURE_DELETING, recipe_cleanup_dto(ingredients),
+            )
 
     def __find(self, model: type[base_entity], code: str) -> base_entity:
         """Находит запись по коду"""
@@ -83,9 +115,12 @@ class entity_service:
         """Запрещает удаление или смену кода при наличии входящих ссылок."""
         referrer = next(self.__storage.iter_referrers(target), None)
         if referrer is not None:
-            raise entity_conflict_error(
-                f"На сущность «{target.name}» ссылается «{referrer.name}»"
-            )
+            self.__raise_reference_conflict(target, referrer)
+
+    @staticmethod
+    def __raise_reference_conflict(target: base_entity, referrer: base_entity) -> NoReturn:
+        """Сообщает, какая запись ссылается на сущность."""
+        raise entity_conflict_error(f"На сущность «{target.name}» ссылается «{referrer.name}»")
 
     def __build_entity(
         self, model: type[base_entity], data: dict, current: base_entity | None = None,

@@ -8,3 +8,4 @@ class event_type(Enum):
     STORAGE = "STORAGE"
     WEB = "WEB"
     SETTINGS = "SETTINGS"
+    NOMENCLATURE_DELETING = "NOMENCLATURE_DELETING"

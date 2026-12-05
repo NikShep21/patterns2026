@@ -115,9 +115,12 @@ class recipe_model(base_entity):
         """Исключает ингредиент из технологической карты."""
         validator.validate_type(value, recipe_ingredient_model, "Ингредиент")
 
-        for ingredient in self.__ingredients:
+        for index, ingredient in enumerate(self.__ingredients):
             if ingredient.nomenclature == value.nomenclature:
-                self.__ingredients.remove(ingredient)
+
+                self.__ingredients = (
+                    self.__ingredients[:index] + self.__ingredients[index + 1:]
+                )
                 return
 
         raise operation_error(

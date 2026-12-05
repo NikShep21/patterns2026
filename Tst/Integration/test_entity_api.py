@@ -4,13 +4,15 @@ from fastapi.testclient import TestClient
 from main import app
 from Src.Logics.settings_manager import settings_manager
 from Src.Logics.storage_manager import storage_manager
+from Src.Models.recipe_model import recipe_model
 
 
 @pytest.fixture
-def entity_api(monkeypatch):
+def entity_api(monkeypatch, tmp_path):
     """Запускает API с отдельным хранилищем для каждого теста."""
     monkeypatch.setattr(settings_manager, "_settings_manager__instance", None)
     monkeypatch.setattr(storage_manager, "_storage_manager__instance", None)
+    monkeypatch.setattr("main.LOG_FILE", tmp_path / "logs.txt")
     with TestClient(app) as client:
         yield client, storage_manager()
 
@@ -128,6 +130,62 @@ def test_fail_entity_api_blocks_deletion_and_id_change_with_references(entity_ap
     assert client.delete(url).status_code == 409
     assert client.patch(url, json={"id": "replacement-code"}).status_code == 409
     assert client.get(url).json() == before
+
+
+def test_success_entity_api_removes_nomenclature_from_all_recipes(entity_api, tmp_path):
+    """Удаляет яйцо из двух рецептов и пишет в лог по записи на рецепт."""
+    client, storage = entity_api
+    first = storage.recipes[0]
+    egg = next(item for item in first.ingredients if item.nomenclature.name == "Яйцо")
+    second = recipe_model("Другая карта", first.result, [egg], 1, 10, ["Смешать"])
+    storage.add_recipe(second)
+    item_id = egg.nomenclature.id
+    item_url = f"/api/entities/nomenclature/{item_id}"
+    remaining = [item.nomenclature.id for item in first.ingredients if item is not egg]
+
+    assert client.delete(item_url).status_code == 204
+    assert client.get(item_url).status_code == 404
+
+    recipes = {recipe["id"]: recipe for recipe in client.get("/api/entities/recipe").json()}
+    assert [item["nomenclature"]["id"] for item in recipes[first.id]["ingredients"]] == remaining
+    assert recipes[second.id]["ingredients"] == []
+    log = (tmp_path / "logs.txt").read_text(encoding="utf-8")
+    for recipe in (first, second):
+        assert f'Из карты "{recipe.name}" ({recipe.id}) удалён ингредиент "Яйцо"' in log
+
+
+def test_fail_entity_api_keeps_recipe_when_item_has_stock_movements(entity_api):
+    """Возвращает 409 при удалении муки со складскими движениями и сохраняет рецепт."""
+    client, storage = entity_api
+    recipe = storage.recipes[0]
+    flour = recipe.ingredients[0].nomenclature
+    flour_url = f"/api/entities/nomenclature/{flour.id}"
+    recipe_url = f"/api/entities/recipe/{recipe.id}"
+    before = client.get(recipe_url).json()
+
+    assert client.delete(flour_url).status_code == 409
+    assert client.get(flour_url).status_code == 200
+    assert client.get(recipe_url).json() == before
+
+
+def test_fail_entity_api_keeps_recipes_when_item_is_recipe_result(entity_api, tmp_path):
+    """Запрещает удалять тесто для блинов, пока оно результат одной карты и ингредиент другой."""
+    client, storage = entity_api
+    dough_recipe, pancakes_recipe = storage.recipes
+    dough = dough_recipe.result
+    assert pancakes_recipe.ingredients[0].nomenclature is dough
+
+    recipes_url = "/api/entities/recipe"
+    item_url = f"/api/entities/nomenclature/{dough.id}"
+    before = client.get(recipes_url).json()
+
+    response = client.delete(item_url)
+
+    assert response.status_code == 409
+    assert client.get(item_url).status_code == 200
+    assert client.get(recipes_url).json() == before
+    log = (tmp_path / "logs.txt").read_text(encoding="utf-8")
+    assert "удалён ингредиент" not in log
 
 
 def test_fail_entity_api_rejects_packaging_as_existing_recipe_result(entity_api):
