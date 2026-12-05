@@ -2,7 +2,7 @@ from enum import Enum
 
 
 class event_type(Enum):
-    """События по подсистемам"""
+    """Типы событий."""
 
     CRUD = "CRUD"
     STORAGE = "STORAGE"
