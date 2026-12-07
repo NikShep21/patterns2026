@@ -9,9 +9,9 @@ class recording_observer(abstract_observer):
 
     def __init__(self):
         """Создаёт пустой список записей"""
-        self.entries: list[tuple[event_type, log_event_dto]] = []
+        self.entries: list[tuple[event_type, object]] = []
 
-    def handler(self, event: event_type, params: log_event_dto) -> None:
+    def handler(self, event: event_type, params: object) -> None:
         """Сохраняет полученную запись"""
         self.entries.append((event, params))
 

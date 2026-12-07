@@ -1,0 +1,5 @@
+2026-12-05T18:10:10+00:00	WEB	INFO	GET /api/entities/recipe 200
+2026-12-05T18:10:10+00:00	CRUD	INFO	Из карты "Тесто для блинов" (6364b458-b13b-4d60-8492-0b3ada82e533) удалён ингредиент "Яйцо" (cbe950c8-606d-4a0e-9830-d6381487ba6c)
+2026-12-05T18:10:10+00:00	CRUD	INFO	Удалена запись nomenclature_model "Яйцо" (cbe950c8-606d-4a0e-9830-d6381487ba6c)
+2026-12-05T18:10:10+00:00	WEB	INFO	DELETE /api/entities/nomenclature/cbe950c8-606d-4a0e-9830-d6381487ba6c 204
+2026-12-05T18:10:11+00:00	WEB	INFO	GET /api/entities/recipe 200
